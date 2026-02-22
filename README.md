@@ -1,4 +1,4 @@
-# ffuf - Launche with tmux
+# Ffuf MUX
 The script launches several sessions of tmux and then for each URL specified creates a different output file of the `ffuf` discovery task.
 
 ## Requirements
