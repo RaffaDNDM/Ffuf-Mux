@@ -1,63 +1,96 @@
 #!/bin/bash
 
-# Function to display usage instructions
 usage() {
-    echo "Usage: $0 -u <url_file> -w <wordlist> [-t <threads>] [-d <dir>]"
-    echo "  -u <url_file>   : Path to the file containing the list of URLs"
-    echo "  -w <wordlist>   : Path to the wordlist file for fuzzing"
-    echo "  -t <threads>    : Optional number of threads (default is 50)"
-    echo "  -r <rate>       : Maximum requests rate"
+    echo "Usage: $0 -u <url_or_file> -w <wordlist> [-t <threads>] [-r <rate>] [-H \"Header: value\"]"
+    echo
+    echo "  -u <url_or_file>     : Single URL OR file containing URLs"
+    echo "  -w <wordlist>        : Wordlist file"
+    echo "  -t <threads>         : Threads (default: 5)"
+    echo "  -r <rate>            : Max request rate (default: 30)"
+    echo "  -H \"Header: value\"  : Custom HTTP header (repeatable)"
     exit 1
 }
 
 THREADS=5
 RATE=30
+HEADERS=()
 
-# Parse command-line arguments
-while getopts "u:w:t:r:" opt; do
+while getopts "u:w:t:r:H:" opt; do
     case "$opt" in
-        u) URL_FILE="$OPTARG" ;;    # URL list file
-        w) WORDLIST="$OPTARG" ;;    # Wordlist file
-        t) THREADS="$OPTARG" ;;     # Threads (optional, defaults to 5)
-        r) RATE="$OPTARG" ;;        # Rate (optional, defaults to 30)
-        *) usage ;;                 # Invalid option, show usage
+        u) URL_INPUT="$OPTARG" ;;
+        w) WORDLIST="$OPTARG" ;;
+        t) THREADS="$OPTARG" ;;
+        r) RATE="$OPTARG" ;;
+        H) HEADERS+=("$OPTARG") ;;
+        *) usage ;;
     esac
 done
 
-# Check if the required arguments are provided
-if [ -z "$URL_FILE" ] || [ -z "$WORDLIST" ]; then
+if [ -z "$URL_INPUT" ] || [ -z "$WORDLIST" ]; then
     echo "Error: Missing required arguments"
     usage
 fi
 
-# Check if the URL file exists
-if [ ! -f "$URL_FILE" ]; then
-    echo "Error: URL file '$URL_FILE' does not exist."
-    exit 2
-fi
-
-# Check if the wordlist file exists
 if [ ! -f "$WORDLIST" ]; then
     echo "Error: Wordlist file '$WORDLIST' does not exist."
     exit 3
 fi
 
-# Wordlist for fuzzing (you can change this)
-WORDLIST_NAME=$(basename "$WORDLIST")  # Extract the filename
-LAST_WORD=$(echo "$WORDLIST_NAME" | sed 's/.*\-\([a-zA-Z0-9]*\)\.txt/\1/')  # Extract the last word from the filename
+# -------------------------
+# Detect mode (file or single URL)
+# -------------------------
+URLS=()
 
-# Check if the folder does not exist
-if [ ! -d "./results" ]; then
-    # Create the folder
-    mkdir -p "./results"
-    echo "Folder created: ./results"
+if [ -f "$URL_INPUT" ]; then
+    # File mode
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        URLS+=("$line")
+    done < "$URL_INPUT"
 else
-    echo "Folder already exists: ./results"
+    # Single URL mode
+    URLS+=("$URL_INPUT")
 fi
 
-# Loop through each URL in the list
-while IFS= read -r url; do
-    echo "Fuzzing $url"
-    ffuf -u "$url/FUZZ" -ac -w "$WORDLIST" -t "$THREADS" -rate "$RATE" -o "./results/${url//[:\/.]/_}_${LAST_WORD}.csv" -of csv -r -v
+# -------------------------
+# Prepare wordlist naming
+# -------------------------
+WORDLIST_NAME=$(basename "$WORDLIST")
+WL_CLEAN=$(echo "$WORDLIST_NAME" | sed 's/\.[^.]*$//')
 
-done < "$URL_FILE"
+# -------------------------
+# Ensure results folder
+# -------------------------
+mkdir -p "./results"
+
+# -------------------------
+# Build header arguments
+# -------------------------
+HEADER_ARGS=()
+for header in "${HEADERS[@]}"; do
+    HEADER_ARGS+=(-H "$header")
+done
+
+# -------------------------
+# Start fuzzing
+# -------------------------
+for url in "${URLS[@]}"; do
+
+    echo "Fuzzing $url"
+
+    SAFE_URL=$(echo "$url" | sed 's|https\?://||; s|[:/.]|_|g')
+    OUTPUT_FILE="./results/${SAFE_URL}_${WL_CLEAN}.csv"
+
+    ffuf \
+        -u "$url/FUZZ" \
+        -ac \
+        -w "$WORDLIST" \
+        -t "$THREADS" \
+        -rate "$RATE" \
+        -o "$OUTPUT_FILE" \
+        -of csv \
+        -r \
+        -v \
+        "${HEADER_ARGS[@]}"
+
+done
